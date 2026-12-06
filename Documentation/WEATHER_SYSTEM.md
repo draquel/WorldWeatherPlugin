@@ -176,7 +176,8 @@ below the freeze level (the ends of the biome's temperature range from a per-wor
 `FVoxelBiomeLookup`, against `SnowFreezeLevel`; a biome spanning most of the climate, alpine or coast, takes the
 viewer's `LocalCold` instead: one global front, snow on the tundra, the taiga and the cold slopes about a player in the
 cold, rain on the meadow, at every LOD and on the far field alike), on the faces that look along the local up; the cross billboards' master leans
-the quad with `WindDirection` by `WindIntensity` and `GustFactor`; the sea's normal ripples along the wind by
+the quad with `WindDirection` by `WindIntensity` and `GustFactor`, by the card's own height (G353, D214: a quarter of
+it at the top at full intensity and a gust of 1); the sea's normal ripples along the wind by
 `RippleStrength`. The Spruce pack's foliage moves through its own `MPC_Global` (`Wind Intensity`, `Wind Direction`),
 two mirror entries, no edit to the pack. The Megascans foliage master (`M_MS_Foliage_Material`) keeps its wind per
 instance (the engine's `SimpleGrassWind` behind the static switch `EnableGrassWind`, the scalars `Wind Intensity`,
@@ -334,7 +335,9 @@ game hours (snow cover 0.95, -1.6 C) the dark soil goes pale and glossy with sno
 (17.5 C, rain, wetness 1.0) darkens and glosses the meadow and whitens nothing; on `VoxelDemo` an hour of Rain darkens
 the ground, the lake ripples with the wind (a storm's 900 uu/s against a calm) and the Spruce trees move with the wind
 set by `ww.Wind 90 800` (the tree region of two frames differs four times more than the rock beside it). The cross
-billboards' master compiles, but no billboard stood near the cubic survey camera, so its lean is not seen yet. The
+billboards' master compiles, but no billboard stood near the cubic survey camera, so its lean is not seen yet (it was
+not there to see: the lean divided by the instanced component's bounds radius, G353, fixed 2026-12-06 to lean each
+card by its own height, about a quarter of it at the top in a storm, D214; `SCATTER_SYSTEM.md` "Billboard Material"). The
 masters compile on the next editor launch (the terrain masters take minutes, which blocks an editor that recompiles
 them in a slow task: the script runs headless). Two lessons: a vector parameter's main material output is three
 components, its alpha a separate pin; and a biome's mid temperature is no guide for a biome spanning the climate
