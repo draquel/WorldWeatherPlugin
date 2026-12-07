@@ -123,6 +123,11 @@
   translucent: a streak from the sprite's UV, the particle colour, the fade, the occlusion) and calls the library, whose
   `SetPrecipitationGPUSimulation` puts both systems on the GPU (G172: on the CPU the snow cost about 7 ms of game thread a
   frame; keep them GPU emitters, fixed bounds, no events).
+- **A rerun changes nothing (G357).** The script builds, imports and saves only what differs from what it makes:
+  `PrecipitationSystemDifferences` and `LightningSystemDifferences` (read only) must name every setting the builders
+  write, so a change to `BuildPrecipitationSystem`, `SetPrecipitationGPUSimulation` or `BuildLightningSystem` changes its
+  check with it; `MPC_Weather`'s parameter ids are kept (a collection parameter node finds its parameter by id at
+  load). After touching the script or these functions run `Scripts/qa/weather_rerun.py` on dev's assets: no run writes.
 - **The providers.** VoxelWorldPOI's `UPOIWeatherBridge` sets itself as both providers once the chunk manager is up: the
   climate from `UVoxelChunkManager::GetClimateAt` (the biome's three fields, mapped from about [-1, 1] to 0..1), the
   altitude, the up, under the sea; shelter 0 inside a stamped dungeon's bounds and inside a claim tagged `Claim.Shelter`.

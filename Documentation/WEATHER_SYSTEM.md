@@ -156,7 +156,12 @@ duplicates the Spruce pack's `NS_Rain` and `NS_Snow` into the plugin's Content a
 (tracked; the pack untouched), makes the render target and `M_WeatherPrecipitation` (unlit translucent: a streak from the
 sprite's UV, the particle colour, the fade, the occlusion), and calls the library. It rebuilds each of its materials (this
 one, the lens's and the bolt's) from an emptied graph: every node deleted from a copy of the list, a run failing if one is
-left or if the count after the rebuild is not the one it built (G356). Each system is one emitter spawning
+left or if the count after the rebuild is not the one it built (G356). A run changes only what differs from what it
+builds and saves only that (G357): a material is rebuilt only when the graph it would build, built aside, or its settings
+differ from the asset's; a system is built again only when `PrecipitationSystemDifferences` or
+`LightningSystemDifferences` (read only) names a difference; the collection keeps its parameters' ids; a wave is imported
+again only when its WAV's MD5 differs. On assets already as built a run writes nothing (`Scripts/qa/weather_rerun.py`).
+Each system is one emitter spawning
 4,000 particles a second (the snow living 2 s, the rain 1-1.75 s): on the GPU they cost the game thread nothing per
 particle.
 
@@ -578,6 +583,37 @@ dev by 1.1 to 7.7, and each effect's footprint (the lens's frost 28 to 31, the p
 `VoxelDemo` packaged on dev's three assets and on these, both full cooks: 3,283 packages each, the same registry names
 (3,560), containers of the same size and the same error and warning kinds. Test `WorldWeather.Materials.HoldOnlyTheirGraphs` (each material's expressions all reach an output, and their
 count, classes and Custom nodes are what the script builds) fails on dev's assets with 37 errors and passes on these.
+
+### G357 (2026-12-07): a rerun of the content script changes nothing
+
+A run of `Scripts/configure_weather.py` re-saved 9 of the 11 assets with new bytes every time, nothing built different:
+`MPC_Weather` got new parameter structs and so 20 new ids (a collection parameter node finds its parameter by id when it
+loads, so any reader the script does not rebuild would have lost its parameters), each material was cleared and built
+again, each Niagara system built again in place with a forced compile (new compile ids and hashes), each wave imported
+again (a new path, time, thumbnail and ids). The script now changes only what differs and saves only what it changed:
+
+- `MPC_Weather` keeps each parameter's struct and id, sets a default that differs, adds a parameter that is missing,
+  keeps one its lists do not name (with a warning), and is saved only when it changed. Made again (deleted), it has new
+  ids: the run rebuilds `M_WeatherPrecipitation` and warns of every other reader the asset registry lists (none today).
+- A material's graph is built aside in a transient material by the same builder and compared node by node with the
+  asset's (class, place, the properties the builder sets, the links, the outputs), with its settings; only a difference
+  rebuilds it, as G356 does. `CONFIGURE_WEATHER_ONLY=materials` follows the same rule.
+- The editor module's `PrecipitationSystemDifferences` and `LightningSystemDifferences` (read only) say how a system
+  differs from what `BuildPrecipitationSystem` with `SetPrecipitationGPUSimulation`, or `BuildLightningSystem`, makes of it:
+  the emitters' names and constants against the pack's source, the target, bounds, events, collision-event modules, local
+  space, the renderers' material, the bolt's constants. They return their lines as a string: the editor's Python returns
+  None for a call that returns false with an out string. A system is built again in place only on a difference; a copy
+  whose pack source changed is kept with a warning (D217): deleting it makes the next run duplicate it again.
+- A wave is imported only when missing or when its WAV's MD5 differs from the one its import data records.
+- The run logs a line per asset: unchanged, changed (what) or created.
+
+Measured in an editor of the fix's worktree (`Saved/QA/g357/NOTES.md` there): two runs on dev's assets write nothing (the
+11 files equal the committed ones after each, the 20 ids the same); a line added to a Custom node's code rebuilds that
+material alone; a changed default, render target size, lens setting, system bound, bolt time, WAV or an added parameter
+changes that asset alone and the next run nothing; the collection, the lens, the rain, the bolt and the thunder deleted
+are made again, `WorldWeather.Materials.HoldOnlyTheirGraphs` passes on them and the systems and waves load. The check
+`Scripts/qa/weather_rerun.py` (with `test_weather_rerun.py`) hashes the Content around each run and fails on any write,
+a new id, a missing asset or a report that disagrees with the bytes. No asset changed.
 
 ## 11. Later
 

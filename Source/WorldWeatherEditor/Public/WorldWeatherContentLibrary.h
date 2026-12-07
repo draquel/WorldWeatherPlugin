@@ -75,4 +75,42 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "WorldWeather|Content")
 	static bool BuildLightningSystem(UNiagaraSystem* System, UNiagaraEmitter* TemplateEmitter, UMaterialInterface* Material, float BeamLength, float BoltSeconds, FString& OutReport);
+
+	/**
+	 * How a precipitation system differs from what BuildPrecipitationSystem and SetPrecipitationGPUSimulation make of its
+	 * source with these arguments; nothing when it is already that, so the content script can leave it as it is and not
+	 * save it (G357: a rebuild
+	 * forces a recompile, and every compile id and hash in the saved asset changes with it). Read only. The system's
+	 * emitters must be the source's by name and in order, with the same spawn rate, lifetime and spawn box constants
+	 * (a source changed in other ways is not seen); every owned emitter must simulate on the GPU with fixed bounds of
+	 * BoundsExtent, have no event handler and no enabled collision-event module, be in local space when bLocalSpace is
+	 * set, and give every sprite renderer the material. An emitter the system does not own is left alone by the build,
+	 * so it is no difference here either.
+	 * @param System The duplicated system in the plugin's Content
+	 * @param Source The pack's system it was duplicated from (null: the emitters are not compared with a source)
+	 * @param Material The sprite material
+	 * @param bLocalSpace Whether the build sets the emitters to local space
+	 * @param BoundsExtent The fixed bounds' half size the build sets, uu
+	 * @return One line per difference found; empty when there is none (building it again would change nothing). A string,
+	 *         not a bool with an out string: Python's wrapper returns None for such a call that returns false, dropping
+	 *         the text
+	 */
+	UFUNCTION(BlueprintCallable, Category = "WorldWeather|Content")
+	static FString PrecipitationSystemDifferences(UNiagaraSystem* System, UNiagaraSystem* Source, UMaterialInterface* Material, bool bLocalSpace, float BoundsExtent);
+
+	/**
+	 * How the bolt's system differs from what BuildLightningSystem makes with these arguments; nothing when it is already
+	 * that (G357, as PrecipitationSystemDifferences). Read only. The system must hold an emitter (an empty one gets the template's), every
+	 * owned emitter must be in local space, at least one ribbon renderer must exist and every ribbon renderer carry the
+	 * material, and the constants the build writes must hold its values: "Beam End" BeamLength along +Z, "Beam Start" at
+	 * the origin, "InitializeParticle.Lifetime" and "EmitterState.Loop Duration" BoltSeconds. The template itself is not
+	 * compared (an engine change to it is not seen).
+	 * @param System The bolt's system in the plugin's Content
+	 * @param Material The ribbon material
+	 * @param BeamLength The bolt's length along +Z the build writes, uu
+	 * @param BoltSeconds The lifetime and loop the build writes, s
+	 * @return One line per difference found; empty when there is none (building it again would change nothing)
+	 */
+	UFUNCTION(BlueprintCallable, Category = "WorldWeather|Content")
+	static FString LightningSystemDifferences(UNiagaraSystem* System, UMaterialInterface* Material, float BeamLength, float BoltSeconds);
 };
