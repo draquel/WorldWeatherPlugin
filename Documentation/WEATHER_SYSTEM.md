@@ -154,7 +154,14 @@ sets its emitters to local space, and `SetPrecipitationGPUSimulation` moves them
 local bounds, the collision-event module disabled, the Collision module on its depth-buffer path); `Scripts/configure_weather.py`
 duplicates the Spruce pack's `NS_Rain` and `NS_Snow` into the plugin's Content as `NS_WeatherRain` and `NS_WeatherSnow`
 (tracked; the pack untouched), makes the render target and `M_WeatherPrecipitation` (unlit translucent: a streak from the
-sprite's UV, the particle colour, the fade, the occlusion), and calls the library. Each system is one emitter spawning
+sprite's UV, the particle colour, the fade, the occlusion), and calls the library. It rebuilds each of its materials (this
+one, the lens's and the bolt's) from an emptied graph: every node deleted from a copy of the list, a run failing if one is
+left or if the count after the rebuild is not the one it built (G356). A run changes only what differs from what it
+builds and saves only that (G357): a material is rebuilt only when the graph it would build, built aside, or its settings
+differ from the asset's; a system is built again only when `PrecipitationSystemDifferences` or
+`LightningSystemDifferences` (read only) names a difference; the collection keeps its parameters' ids; a wave is imported
+again only when its WAV's MD5 differs. On assets already as built a run writes nothing (`Scripts/qa/weather_rerun.py`).
+Each system is one emitter spawning
 4,000 particles a second (the snow living 2 s, the rain 1-1.75 s): on the GPU they cost the game thread nothing per
 particle.
 
@@ -176,7 +183,8 @@ below the freeze level (the ends of the biome's temperature range from a per-wor
 `FVoxelBiomeLookup`, against `SnowFreezeLevel`; a biome spanning most of the climate, alpine or coast, takes the
 viewer's `LocalCold` instead: one global front, snow on the tundra, the taiga and the cold slopes about a player in the
 cold, rain on the meadow, at every LOD and on the far field alike), on the faces that look along the local up; the cross billboards' master leans
-the quad with `WindDirection` by `WindIntensity` and `GustFactor`; the sea's normal ripples along the wind by
+the quad with `WindDirection` by `WindIntensity` and `GustFactor`, by the card's own height (G353, D214: a quarter of
+it at the top at full intensity and a gust of 1); the sea's normal ripples along the wind by
 `RippleStrength`. The Spruce pack's foliage moves through its own `MPC_Global` (`Wind Intensity`, `Wind Direction`),
 two mirror entries, no edit to the pack. The Megascans foliage master (`M_MS_Foliage_Material`) keeps its wind per
 instance (the engine's `SimpleGrassWind` behind the static switch `EnableGrassWind`, the scalars `Wind Intensity`,
@@ -334,7 +342,9 @@ game hours (snow cover 0.95, -1.6 C) the dark soil goes pale and glossy with sno
 (17.5 C, rain, wetness 1.0) darkens and glosses the meadow and whitens nothing; on `VoxelDemo` an hour of Rain darkens
 the ground, the lake ripples with the wind (a storm's 900 uu/s against a calm) and the Spruce trees move with the wind
 set by `ww.Wind 90 800` (the tree region of two frames differs four times more than the rock beside it). The cross
-billboards' master compiles, but no billboard stood near the cubic survey camera, so its lean is not seen yet. The
+billboards' master compiles, but no billboard stood near the cubic survey camera, so its lean is not seen yet (it was
+not there to see: the lean divided by the instanced component's bounds radius, G353, fixed 2026-12-06 to lean each
+card by its own height, about a quarter of it at the top in a storm, D214; `SCATTER_SYSTEM.md` "Billboard Material"). The
 masters compile on the next editor launch (the terrain masters take minutes, which blocks an editor that recompiles
 them in a slow task: the script runs headless). Two lessons: a vector parameter's main material output is three
 components, its alpha a separate pin; and a biome's mid temperature is no guide for a biome spanning the climate
@@ -549,6 +559,61 @@ range in any ten seconds, the gusts a minute, two views 50 ms apart) and `WorldW
 worlds stepped at 60 fps, one taking the other's server time through the game state's replicated time and its OnRep:
 the two gust times 1e-7 s apart, their local times 9.4 s and their clocks 71,000 s apart). `WorldWeather.*` passes 15;
 the headless suite's other 1,055 pass.
+
+### G356 (2026-12-07): the three materials hold only their graphs
+
+`Scripts/configure_weather.py` emptied each of its three materials' graphs with the editor library's
+`delete_all_material_expressions` before rebuilding it, and that call skips nodes (the engine loops over the expression
+array while each delete removes from it). Each run left copies of the earlier graph beside the new one, unconnected:
+dev's `M_WeatherPrecipitation` held 22 expressions of which 15 reach an output, `M_WeatherLens` 11 of which 7,
+`M_WeatherLightning` 7 of which 5, every leftover a class the script builds (two lens scalars, "Drops" and "Wet", with
+the same names and defaults as the reached ones). The script now empties a graph with `clear_graph` (every node deleted
+from a copy of the list; a run fails if one is left) and checks after the rebuild that the material holds exactly the
+nodes it built (`check_graph`: 15, 7 and 5). `CONFIGURE_WEATHER_ONLY=materials` rebuilds those three alone against the
+collection and render target already in the Content, because a full run re-saves six more assets with new bytes every
+time (G357); the three were regenerated that way, and a second run cleared 15, 7 and 5 nodes and built 15, 7 and 5 again.
+
+Nothing drawn changed. Read in the editor (`Saved/QA/g356/NOTES.md` of the fix's worktree): the three materials list 15,
+7 and 5 expressions, every one reaching an output; their settings, parameters with their defaults, statistics and used
+textures equal dev's; the code the material translator generates from each graph (the material editor's HLSL, the
+source every shader of the material compiles from) is byte for byte dev's, where two translations of dev's agree with
+each other. Shots on `VoxelDemo` from a fresh world, the front locked, with each effect on and off (rain, snow with the
+lens's frost, a storm and three strikes): dev against the fix differ by 1.1 to 7.4 of 255 on average per pixel, two runs of
+dev by 1.1 to 7.7, and each effect's footprint (the lens's frost 28 to 31, the precipitation 3 to 7) is the same in both.
+`VoxelDemo` packaged on dev's three assets and on these, both full cooks: 3,283 packages each, the same registry names
+(3,560), containers of the same size and the same error and warning kinds. Test `WorldWeather.Materials.HoldOnlyTheirGraphs` (each material's expressions all reach an output, and their
+count, classes and Custom nodes are what the script builds) fails on dev's assets with 37 errors and passes on these.
+
+### G357 (2026-12-07): a rerun of the content script changes nothing
+
+A run of `Scripts/configure_weather.py` re-saved 9 of the 11 assets with new bytes every time, nothing built different:
+`MPC_Weather` got new parameter structs and so 20 new ids (a collection parameter node finds its parameter by id when it
+loads, so any reader the script does not rebuild would have lost its parameters), each material was cleared and built
+again, each Niagara system built again in place with a forced compile (new compile ids and hashes), each wave imported
+again (a new path, time, thumbnail and ids). The script now changes only what differs and saves only what it changed:
+
+- `MPC_Weather` keeps each parameter's struct and id, sets a default that differs, adds a parameter that is missing,
+  keeps one its lists do not name (with a warning), and is saved only when it changed. Made again (deleted), it has new
+  ids: the run rebuilds `M_WeatherPrecipitation` and warns of every other reader the asset registry lists (none today).
+- A material's graph is built aside in a transient material by the same builder and compared node by node with the
+  asset's (class, place, the properties the builder sets, the links, the outputs), with its settings; only a difference
+  rebuilds it, as G356 does. `CONFIGURE_WEATHER_ONLY=materials` follows the same rule.
+- The editor module's `PrecipitationSystemDifferences` and `LightningSystemDifferences` (read only) say how a system
+  differs from what `BuildPrecipitationSystem` with `SetPrecipitationGPUSimulation`, or `BuildLightningSystem`, makes of it:
+  the emitters' names and constants against the pack's source, the target, bounds, events, collision-event modules, local
+  space, the renderers' material, the bolt's constants. They return their lines as a string: the editor's Python returns
+  None for a call that returns false with an out string. A system is built again in place only on a difference; a copy
+  whose pack source changed is kept with a warning (D217): deleting it makes the next run duplicate it again.
+- A wave is imported only when missing or when its WAV's MD5 differs from the one its import data records.
+- The run logs a line per asset: unchanged, changed (what) or created.
+
+Measured in an editor of the fix's worktree (`Saved/QA/g357/NOTES.md` there): two runs on dev's assets write nothing (the
+11 files equal the committed ones after each, the 20 ids the same); a line added to a Custom node's code rebuilds that
+material alone; a changed default, render target size, lens setting, system bound, bolt time, WAV or an added parameter
+changes that asset alone and the next run nothing; the collection, the lens, the rain, the bolt and the thunder deleted
+are made again, `WorldWeather.Materials.HoldOnlyTheirGraphs` passes on them and the systems and waves load. The check
+`Scripts/qa/weather_rerun.py` (with `test_weather_rerun.py`) hashes the Content around each run and fails on any write,
+a new id, a missing asset or a report that disagrees with the bytes. No asset changed.
 
 ## 11. Later
 

@@ -377,3 +377,226 @@ bool UWorldWeatherContentLibrary::SetPrecipitationGPUSimulation(UNiagaraSystem* 
 	UE_LOG(LogWorldWeatherEditor, Log, TEXT("SetPrecipitationGPUSimulation %s:\n%s"), *System->GetName(), *OutReport);
 	return OnGPU > 0;
 }
+
+namespace
+{
+	/** The system's emitter handles' names, in order. */
+	TArray<FName> HandleNames(UNiagaraSystem* System)
+	{
+		TArray<FName> Out;
+		for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+		{
+			Out.Add(Handle.GetName());
+		}
+		return Out;
+	}
+
+	/** The source's emitter data for a handle of this name, or null. */
+	FVersionedNiagaraEmitterData* EmitterDataNamed(UNiagaraSystem* System, FName Name)
+	{
+		for (FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+		{
+			if (Handle.GetName() == Name)
+			{
+				return Handle.GetEmitterData();
+			}
+		}
+		return nullptr;
+	}
+
+	/** The number of enabled collision-event modules in an emitter's graph (SetPrecipitationGPUSimulation disables them). */
+	int32 EnabledCollisionEventModules(UNiagaraScriptSource* Source)
+	{
+		int32 Enabled = 0;
+		TArray<UNiagaraNodeFunctionCall*> Calls;
+		Source->NodeGraph->GetNodesOfClass<UNiagaraNodeFunctionCall>(Calls);
+		for (const UNiagaraNodeFunctionCall* Call : Calls)
+		{
+			if (Call->FunctionScript && Call->FunctionScript->GetName().Contains(TEXT("GenerateCollisionEvent")) && Call->IsNodeEnabled())
+			{
+				++Enabled;
+			}
+		}
+		return Enabled;
+	}
+
+	/** Every rapid-iteration float constant whose name contains Needle and does not hold Value, as report lines (SetFloatConstant's set). */
+	void CheckFloatConstant(FVersionedNiagaraEmitterData& Data, const FString& Needle, float Value, const FString& Prefix, FString& OutReport)
+	{
+		for (UNiagaraScript* Script : EmitterScripts(Data))
+		{
+			TArray<FNiagaraVariable> Parameters;
+			Script->RapidIterationParameters.GetParameters(Parameters);
+			for (const FNiagaraVariable& Parameter : Parameters)
+			{
+				if (Parameter.GetName().ToString().Contains(Needle) && Parameter.GetType() == FNiagaraTypeDefinition::GetFloatDef())
+				{
+					const uint8* Data8 = Script->RapidIterationParameters.GetParameterData(Parameter);
+					const float Held = Data8 ? *reinterpret_cast<const float*>(Data8) : 0.f;
+					if (!Data8 || Held != Value)
+					{
+						OutReport += FString::Printf(TEXT("%s: %s is %.4f, the build writes %.4f\n"), *Prefix, *Parameter.GetName().ToString(), Held, Value);
+					}
+				}
+			}
+		}
+	}
+
+	/** Every rapid-iteration position or vector3 constant whose name contains Needle and does not hold Value, as report lines (SetBeamConstant's set). */
+	void CheckBeamConstant(FVersionedNiagaraEmitterData& Data, const FString& Needle, const FVector3f& Value, const FString& Prefix, FString& OutReport)
+	{
+		for (UNiagaraScript* Script : EmitterScripts(Data))
+		{
+			TArray<FNiagaraVariable> Parameters;
+			Script->RapidIterationParameters.GetParameters(Parameters);
+			for (const FNiagaraVariable& Parameter : Parameters)
+			{
+				const FNiagaraTypeDefinition Type = Parameter.GetType();
+				if (!Parameter.GetName().ToString().Contains(Needle) || (Type != FNiagaraTypeDefinition::GetPositionDef() && Type != FNiagaraTypeDefinition::GetVec3Def()))
+				{
+					continue;
+				}
+				const uint8* Data8 = Script->RapidIterationParameters.GetParameterData(Parameter);
+				const FVector3f Held = Data8 ? *reinterpret_cast<const FVector3f*>(Data8) : FVector3f::ZeroVector;
+				if (!Data8 || Held != Value)
+				{
+					OutReport += FString::Printf(TEXT("%s: %s is (%.0f, %.0f, %.0f), the build writes (%.0f, %.0f, %.0f)\n"), *Prefix, *Parameter.GetName().ToString(),
+						Held.X, Held.Y, Held.Z, Value.X, Value.Y, Value.Z);
+				}
+			}
+		}
+	}
+}
+
+FString UWorldWeatherContentLibrary::PrecipitationSystemDifferences(UNiagaraSystem* System, UNiagaraSystem* Source, UMaterialInterface* Material, bool bLocalSpace, float BoundsExtent)
+{
+	FString OutReport;
+	if (!System || !Material)
+	{
+		return TEXT("no system or no material\n");
+	}
+	if (Source)
+	{
+		const TArray<FName> Names = HandleNames(System);
+		const TArray<FName> SourceNames = HandleNames(Source);
+		if (Names != SourceNames)
+		{
+			OutReport += FString::Printf(TEXT("emitters %s, the source's %s\n"), *FString::JoinBy(Names, TEXT(", "), [](FName N) { return N.ToString(); }),
+				*FString::JoinBy(SourceNames, TEXT(", "), [](FName N) { return N.ToString(); }));
+		}
+	}
+	const FBox Bounds(FVector(-BoundsExtent), FVector(BoundsExtent));
+	int32 Sprites = 0;
+	for (FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+	{
+		const FString Name = Handle.GetName().ToString();
+		UNiagaraEmitter* Emitter = Handle.GetInstance().Emitter;
+		FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+		UNiagaraScriptSource* Graph = Data ? Cast<UNiagaraScriptSource>(Data->GraphSource) : nullptr;
+		if (!Emitter || !Data || !Emitter->IsIn(System))
+		{
+			// The build leaves an emitter without data or one the system does not own as it is.
+			continue;
+		}
+		if (bLocalSpace && !Data->bLocalSpace)
+		{
+			OutReport += FString::Printf(TEXT("%s: world space\n"), *Name);
+		}
+		for (const UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+		{
+			if (const UNiagaraSpriteRendererProperties* Sprite = Cast<UNiagaraSpriteRendererProperties>(Renderer))
+			{
+				++Sprites;
+				if (Sprite->Material != Material)
+				{
+					OutReport += FString::Printf(TEXT("%s: a sprite renderer draws %s\n"), *Name, Sprite->Material ? *Sprite->Material->GetPathName() : TEXT("no material"));
+				}
+			}
+		}
+		if (Data->SimTarget != ENiagaraSimTarget::GPUComputeSim)
+		{
+			OutReport += FString::Printf(TEXT("%s: simulates on the CPU\n"), *Name);
+		}
+		if (Data->CalculateBoundsMode != ENiagaraEmitterCalculateBoundMode::Fixed || Data->FixedBounds.Min != Bounds.Min || Data->FixedBounds.Max != Bounds.Max)
+		{
+			OutReport += FString::Printf(TEXT("%s: bounds %s %s, the build sets fixed +-%.0f\n"), *Name,
+				Data->CalculateBoundsMode == ENiagaraEmitterCalculateBoundMode::Fixed ? TEXT("fixed") : TEXT("not fixed"), *Data->FixedBounds.ToString(), BoundsExtent);
+		}
+		if (Data->GetEventHandlers().Num() > 0)
+		{
+			OutReport += FString::Printf(TEXT("%s: %d event handler(s)\n"), *Name, Data->GetEventHandlers().Num());
+		}
+		if (Graph && Graph->NodeGraph)
+		{
+			if (const int32 Enabled = EnabledCollisionEventModules(Graph))
+			{
+				OutReport += FString::Printf(TEXT("%s: %d enabled collision-event module(s)\n"), *Name, Enabled);
+			}
+		}
+		if (Source)
+		{
+			if (FVersionedNiagaraEmitterData* SourceData = EmitterDataNamed(Source, Handle.GetName()))
+			{
+				const FString Mine = PrecipitationConstants(*Data);
+				const FString Theirs = PrecipitationConstants(*SourceData);
+				if (Mine != Theirs)
+				{
+					OutReport += FString::Printf(TEXT("%s: its constants differ from the source's\n  this system:\n%s  the source:\n%s"), *Name, *Mine, *Theirs);
+				}
+			}
+		}
+	}
+	if (Sprites == 0)
+	{
+		OutReport += TEXT("no sprite renderer in an owned emitter\n");
+	}
+	return OutReport;
+}
+
+FString UWorldWeatherContentLibrary::LightningSystemDifferences(UNiagaraSystem* System, UMaterialInterface* Material, float BeamLength, float BoltSeconds)
+{
+	FString OutReport;
+	if (!System || !Material)
+	{
+		return TEXT("no system or no material\n");
+	}
+	if (System->GetEmitterHandles().Num() == 0)
+	{
+		return TEXT("no emitter (the build adds the template's)\n");
+	}
+	bool bRibbon = false;
+	for (FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+	{
+		const FString Name = Handle.GetName().ToString();
+		UNiagaraEmitter* Emitter = Handle.GetInstance().Emitter;
+		FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+		if (!Emitter || !Data || !Emitter->IsIn(System))
+		{
+			continue;
+		}
+		if (!Data->bLocalSpace)
+		{
+			OutReport += FString::Printf(TEXT("%s: world space\n"), *Name);
+		}
+		for (const UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+		{
+			if (const UNiagaraRibbonRendererProperties* Ribbon = Cast<UNiagaraRibbonRendererProperties>(Renderer))
+			{
+				bRibbon = true;
+				if (Ribbon->Material != Material)
+				{
+					OutReport += FString::Printf(TEXT("%s: a ribbon renderer draws %s\n"), *Name, Ribbon->Material ? *Ribbon->Material->GetPathName() : TEXT("no material"));
+				}
+			}
+		}
+		CheckBeamConstant(*Data, TEXT("Beam End"), FVector3f(0.f, 0.f, BeamLength), Name, OutReport);
+		CheckBeamConstant(*Data, TEXT("Beam Start"), FVector3f::ZeroVector, Name, OutReport);
+		CheckFloatConstant(*Data, TEXT("InitializeParticle.Lifetime"), BoltSeconds, Name, OutReport);
+		CheckFloatConstant(*Data, TEXT("EmitterState.Loop Duration"), BoltSeconds, Name, OutReport);
+	}
+	if (!bRibbon)
+	{
+		OutReport += TEXT("no ribbon renderer in an owned emitter\n");
+	}
+	return OutReport;
+}
