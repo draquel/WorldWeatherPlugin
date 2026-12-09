@@ -1,6 +1,7 @@
 // Copyright Daniel Raquel. All Rights Reserved.
 
 #include "WorldWeatherLightningComponent.h"
+#include "WorldWeatherEffects.h"
 #include "WorldWeather.h"
 #include "WorldWeatherAmbienceComponent.h"
 #include "WorldWeatherSettings.h"
@@ -68,6 +69,8 @@ void UWorldWeatherLightningComponent::BeginPlay()
 	const UWorldWeatherSettings* S = UWorldWeatherSettings::Get();
 	const FSoftObjectPath Path = S->LightningSystem.ToSoftObjectPath();
 	BoltSystem = Cast<UNiagaraSystem>(UWorldWeatherSettings::LoadIfPresent(Path));
+	// In the editor, compiled now rather than in the frame of the storm's first strike (G279).
+	WorldWeatherEffects::PrepareForPlay(BoltSystem, this);
 	if (UWorldWeatherSubsystem* Weather = UWorldWeatherSubsystem::Get(this))
 	{
 		Weather->OnLightning.AddDynamic(this, &UWorldWeatherLightningComponent::OnStrike);

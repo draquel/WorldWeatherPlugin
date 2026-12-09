@@ -615,6 +615,21 @@ are made again, `WorldWeather.Materials.HoldOnlyTheirGraphs` passes on them and 
 `Scripts/qa/weather_rerun.py` (with `test_weather_rerun.py`) hashes the Content around each run and fails on any write,
 a new id, a missing asset or a report that disagrees with the bytes. No asset changed.
 
+### G279 (2026-12-09): the systems compiled before the first rain
+
+In an editor's play session the first activation of a Niagara system compiles it on the game thread inside that frame
+(`UNiagaraSystem::RequestCompile`: the system's digest and its rapid iteration parameters): the rain's in the frame of
+the first rain, a cooked game has the compiled scripts. The viewers now make that call in their `BeginPlay`
+(`WorldWeatherEffects::PrepareForPlay`: the precipitation component's rain and snow systems, the lightning component's
+bolt, each only when it still needs the compile, in a game world, in the editor's build only), so it lands in the play
+session's start, which already takes seconds, and each logs `WorldWeather: <system> compiled for play in N ms`.
+`ww.Effects.PrepareInEditor 0` restores the compile at the first activation (an A/B). Measured with
+`Scripts/qa/first_use_trace.py` (a fresh editor per side, `VoxelDemo`, the rain forced at 40 s and the storm at 90 s):
+with the switch at 0 the frame of the first rain 107.3 ms (74.0 ms of it the rain's compile) and a frame at 112.5 s
+86.3 ms (58.3 ms a second system's compile); at 1 no frame in play compiles a Niagara system, the frame of the first
+rain 38.7 ms, and the start compiled the rain in 92.4 ms and the snow in 35.4. The bolt needed no compile when the
+viewer began (no line for it).
+
 ## 11. Later
 
 What the plan named and left, and what the phases found, in one list (2026-11-07):
