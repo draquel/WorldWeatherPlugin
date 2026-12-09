@@ -2,6 +2,7 @@
 
 #include "WorldWeatherPrecipitationComponent.h"
 #include "WorldWeather.h"
+#include "WorldWeatherEffects.h"
 #include "WorldWeatherMath.h"
 #include "WorldWeatherSettings.h"
 #include "WorldWeatherSubsystem.h"
@@ -82,6 +83,9 @@ void UWorldWeatherPrecipitationComponent::BeginPlay()
 	const UWorldWeatherSettings* S = UWorldWeatherSettings::Get();
 	RainSystem = Cast<UNiagaraSystem>(UWorldWeatherSettings::LoadIfPresent(S->RainSystem.ToSoftObjectPath()));
 	SnowSystem = Cast<UNiagaraSystem>(UWorldWeatherSettings::LoadIfPresent(S->SnowSystem.ToSoftObjectPath()));
+	// In the editor, compiled now rather than in the frame of the first rain or snow (G279).
+	WorldWeatherEffects::PrepareForPlay(RainSystem, this);
+	WorldWeatherEffects::PrepareForPlay(SnowSystem, this);
 	OcclusionTarget = Cast<UTextureRenderTarget2D>(UWorldWeatherSettings::LoadIfPresent(S->OcclusionTarget.ToSoftObjectPath()));
 	Collection = Cast<UMaterialParameterCollection>(UWorldWeatherSettings::LoadIfPresent(S->WeatherCollection.ToSoftObjectPath()));
 	if (Occlusion)
